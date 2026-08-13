@@ -38,12 +38,34 @@ export default function AdminPage() {
       channelRef.current = null
     }
 
+    // Notification sound using Web Audio API (no file needed)
+    const playNotificationSound = () => {
+      try {
+        const ctx = new AudioContext()
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.type = 'sine'
+        osc.frequency.setValueAtTime(830, ctx.currentTime)
+        osc.frequency.setValueAtTime(990, ctx.currentTime + 0.1)
+        osc.frequency.setValueAtTime(830, ctx.currentTime + 0.2)
+        gain.gain.setValueAtTime(0.3, ctx.currentTime)
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4)
+        osc.start(ctx.currentTime)
+        osc.stop(ctx.currentTime + 0.4)
+      } catch {
+        // Audio not available — ignore silently
+      }
+    }
+
     const channel = supabase
       .channel('admin-sesiones')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'sesiones_demo' }, (payload) => {
         const nueva = payload.new as Sesion
         if (!espacioId || nueva.espacio_id === espacioId) {
           setSesiones((prev) => [nueva, ...prev])
+          playNotificationSound()
         }
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sesiones_demo' }, (payload) => {

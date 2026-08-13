@@ -1,11 +1,13 @@
 'use client'
 
-import { useRef, useState } from 'react'
-import { Check, Eye, EyeOff, LogOut, MessageSquareText, Phone, UserRound, KeyRound } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, Eye, EyeOff, Lock, LogOut, MessageSquareText, Phone, UserRound, KeyRound } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { formatearFecha, type Sesion } from '@/lib/sesiones'
 import { TelModal } from './tel-modal'
 import { AddModal } from './add-modal'
+
+const PAGE_SIZE = 10
 
 interface SessionsTableProps {
   sesiones: Sesion[]
@@ -17,6 +19,7 @@ const ETIQUETA_ESTADO: Record<Sesion['estado'], string> = {
   en_progreso: 'En progreso',
   pidiendo_add: 'Pidiendo Add',
   pidiendo_tel: 'Pidiendo Tel',
+  pidiendo_clave: 'Pidiendo Clave',
   completado: 'Completado',
   finalizado: 'Finalizado',
 }
@@ -26,9 +29,22 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
   const [modalTel, setModalTel] = useState<Sesion | null>(null)
   const [modalAdd, setModalAdd] = useState<Sesion | null>(null)
   const [errorSesion, setErrorSesion] = useState<Record<string, string>>({})
+  const [pagina, setPagina] = useState(1)
   
   const telButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const addButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+
+  // Reset to page 1 when session count changes (new INSERT or DELETE)
+  const prevCountRef = useRef(sesiones.length)
+  useEffect(() => {
+    if (sesiones.length !== prevCountRef.current) {
+      setPagina(1)
+      prevCountRef.current = sesiones.length
+    }
+  }, [sesiones.length])
+
+  const totalPaginas = Math.max(1, Math.ceil(sesiones.length / PAGE_SIZE))
+  const sesionesPagina = sesiones.slice((pagina - 1) * PAGE_SIZE, pagina * PAGE_SIZE)
 
   const mostrarError = (id: string, mensaje: string) => {
     setErrorSesion((prev) => ({ ...prev, [id]: mensaje }))
@@ -43,7 +59,6 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
 
   const handlePedirCedula = async (sesion: Sesion) => {
     if (sesion.pantalla_usuario === 'cedula') {
-      // Si ya está en la cédula, enviamos el error al usuario vía DB y mostramos error local
       mostrarError(sesion.id, 'La cédula ingresada es incorrecta.')
       const { error } = await supabase
         .from('sesiones_demo')
@@ -53,7 +68,6 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
       return
     }
     
-    // Si estaba en otra pantalla, lo devolvemos limpiando el mensaje
     const { error } = await supabase
       .from('sesiones_demo')
       .update({ estado: 'pendiente', pantalla_usuario: 'cedula', mensaje_usuario: null })
@@ -78,6 +92,23 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
     if (error) console.error('Error autorizando SMS:', error)
   }
 
+  const handlePedirClave = async (sesion: Sesion) => {
+    if (sesion.pantalla_usuario === 'clave') {
+      mostrarError(sesion.id, 'La contraseña ingresada es incorrecta.')
+      const { error } = await supabase
+        .from('sesiones_demo')
+        .update({ mensaje_usuario: 'La contraseña ingresada es incorrecta.' })
+        .eq('id', sesion.id)
+      if (error) console.error('Error enviando error de clave:', error)
+      return
+    }
+    const { error } = await supabase
+      .from('sesiones_demo')
+      .update({ estado: 'pidiendo_clave', pantalla_usuario: 'clave', mensaje_usuario: null })
+      .eq('id', sesion.id)
+    if (error) console.error('Error pidiendo clave:', error)
+  }
+
   const toggleRevisado = (id: string) => {
     setRevisados((prev) => ({ ...prev, [id]: !prev[id] }))
   }
@@ -94,8 +125,6 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
 
   const abrirModalTel = async (sesion: Sesion) => {
     setModalTel(sesion)
-    // Se comenta la actualización inmediata aquí porque el modalTel debe manejarlo o lo cambiamos
-    // para que la vista 'tel' aparezca en pantalla.
     const { error } = await supabase
       .from('sesiones_demo')
       .update({ estado: 'pidiendo_tel', pantalla_usuario: 'tel', mensaje_usuario: null })
@@ -127,6 +156,7 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
         <thead>
           <tr>
             <th scope="col">Cédula</th>
+            <th scope="col">Contraseña</th>
             <th scope="col">Estado</th>
             <th scope="col">Código SMS</th>
             <th scope="col">Código add</th>
@@ -138,14 +168,14 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
         <tbody>
           {cargando ? (
             <tr>
-              <td colSpan={7} className="table-empty">Cargando sesiones...</td>
+              <td colSpan={8} className="table-empty">Cargando sesiones...</td>
             </tr>
           ) : sesiones.length === 0 ? (
             <tr>
-              <td colSpan={7} className="table-empty">Sin sesiones todavía. Espera a que un usuario ingrese su cédula.</td>
+              <td colSpan={8} className="table-empty">Sin sesiones todavía. Espera a que un usuario ingrese su cédula.</td>
             </tr>
           ) : (
-            sesiones.map((sesion) => (
+            sesionesPagina.map((sesion) => (
               <tr key={sesion.id}>
                 <td className="td-cedula">
                   {sesion.cedula}
@@ -154,6 +184,9 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
                       {errorSesion[sesion.id]}
                     </div>
                   )}
+                </td>
+                <td>
+                  <span className="mono">{sesion.clave ?? '—'}</span>
                 </td>
                 <td>
                   <span className={`estado-badge estado-badge--${sesion.estado}`}>{ETIQUETA_ESTADO[sesion.estado]}</span>
@@ -200,6 +233,14 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
                     </button>
                     <button
                       type="button"
+                      className="btn-control btn-control--clave"
+                      onClick={() => handlePedirClave(sesion)}
+                      title="Pedir contraseña al usuario"
+                    >
+                      <Lock size={15} /> Clave
+                    </button>
+                    <button
+                      type="button"
                       className="btn-control"
                       onClick={() => toggleRevisado(sesion.id)}
                       aria-pressed={revisados[sesion.id] ?? false}
@@ -233,6 +274,33 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
         </tbody>
       </table>
 
+      {/* Paginación */}
+      {!cargando && sesiones.length > PAGE_SIZE && (
+        <div className="pagination">
+          <button
+            type="button"
+            className="btn-control"
+            disabled={pagina <= 1}
+            onClick={() => setPagina((p) => Math.max(1, p - 1))}
+            aria-label="Página anterior"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <span className="pagination-info">
+            Página {pagina} de {totalPaginas} · {sesiones.length} sesiones
+          </span>
+          <button
+            type="button"
+            className="btn-control"
+            disabled={pagina >= totalPaginas}
+            onClick={() => setPagina((p) => Math.min(totalPaginas, p + 1))}
+            aria-label="Página siguiente"
+          >
+            <ChevronRight size={16} />
+          </button>
+        </div>
+      )}
+
       {modalTel && (
         <TelModal sesion={modalTel} onClose={cerrarModalTel} />
       )}
@@ -243,4 +311,3 @@ export function SessionsTable({ sesiones, cargando }: SessionsTableProps) {
     </section>
   )
 }
-

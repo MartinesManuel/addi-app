@@ -337,6 +337,10 @@ h1 { margin: 0; font-size: clamp(28px, 5vw, 32px); letter-spacing: -.5px; }
 .estado-badge--pendiente { color: #b45309; background: #fef3c7; }
 .estado-badge--en_progreso { color: #1d4fc5; background: #dceafe; }
 .estado-badge--completado { color: #047857; background: #d1fae5; }
+.estado-badge--pidiendo_add { color: #6d28d9; background: #ede9fe; }
+.estado-badge--pidiendo_tel { color: #0e7490; background: #cffafe; }
+.estado-badge--pidiendo_clave { color: #b45309; background: #ffedd5; }
+.estado-badge--finalizado { color: #374151; background: #f3f4f6; }
 
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .btn-control {
@@ -359,6 +363,8 @@ h1 { margin: 0; font-size: clamp(28px, 5vw, 32px); letter-spacing: -.5px; }
 .btn-control--primary:hover:not(:disabled) { background: #1d4fc5; color: white; }
 .btn-control--tel { border-color: #c7b6e8; color: #6d28d9; }
 .btn-control--tel:hover:not(:disabled) { border-color: #6d28d9; color: #6d28d9; }
+.btn-control--clave { border-color: #fcd34d; color: #92400e; }
+.btn-control--clave:hover:not(:disabled) { border-color: #d97706; color: #78350f; background: #fffbeb; }
 
 .sms-editor { display: flex; gap: 6px; align-items: center; }
 .sms-editor input {
@@ -380,6 +386,9 @@ h1 { margin: 0; font-size: clamp(28px, 5vw, 32px); letter-spacing: -.5px; }
 .btn-icon:disabled { opacity: .45; cursor: not-allowed; }
 
 .table-empty { text-align: center; color: #8794a7; padding: 40px 18px !important; }
+
+.pagination { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 16px; border-top: 1px solid #e1e7f0; }
+.pagination-info { font-size: 14px; color: #515c71; font-weight: 500; }
 
 /* Modal */
 .modal-overlay {

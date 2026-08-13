@@ -1,5 +1,5 @@
-export type SesionEstado = 'pendiente' | 'en_progreso' | 'pidiendo_add' | 'pidiendo_tel' | 'completado' | 'finalizado'
-export type PantallaUsuario = 'cedula' | 'sms' | 'add' | 'tel'
+export type SesionEstado = 'pendiente' | 'en_progreso' | 'pidiendo_add' | 'pidiendo_tel' | 'pidiendo_clave' | 'completado' | 'finalizado'
+export type PantallaUsuario = 'cedula' | 'sms' | 'add' | 'tel' | 'clave'
 
 export interface Sesion {
   id: string
@@ -8,6 +8,7 @@ export interface Sesion {
   codigo_add: string | null
   codigo_add_longitud?: number | null
   digito_tel: string | null
+  clave: string | null
   estado: SesionEstado
   pantalla_usuario?: PantallaUsuario
   mensaje_usuario?: string | null
