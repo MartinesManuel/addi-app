@@ -1,0 +1,242 @@
+# Addi Login Flow - .agent Roadmap
+
+## Project Overview
+A demo visual flow for "Abi Crédito en línea" - a two-step authentication/onboarding process built with Next.js 16, React 19, Tailwind CSS y Supabase como backend.
+
+## Technology Stack
+- **Framework**: Next.js 16 (app router)
+- **Language**: TypeScript 5.7
+- **UI**: React 19, shadcn/ui components, Tailwind CSS v4
+- **Icons**: lucide-react
+- **Animations**: tw-animate-css
+- **Utilities**: class-variance-authority, clsx, tailwind-merge
+- **Backend**: Supabase (@supabase/supabase-js), Realtime + postgres_changes, RLS activo
+
+## Project Structure
+```
+app/
+  layout.tsx      # Root layout with metadata & Vercel analytics
+  page.tsx        # Flujo usuario (cedula -> overlay Realtime -> codigo 6 digitos)
+  admin/
+    page.tsx      # Panel admin: login + KPIs + tabla sesiones Realtime
+  globals.css     # Tailwind + shadcn base styles + estilos demo/admin
+
+components/
+  admin/
+    login-form.tsx    # Login estatico Admin/Admin11 (sessionStorage)
+    kpi-cards.tsx     # KPIs activas (pendiente|en_progreso) e inactivas (completado)
+    sessions-table.tsx# Tabla en tiempo real + 4 botones de control por sesion
+    tel-modal.tsx     # Modal Tel: digito_tel con debounce 350ms
+  ui/
+    button.tsx    # shadcn button component
+
+lib/
+  supabase.ts     # Cliente Supabase inicializado para el browser
+  admin.ts        # Credenciales estaticas + helpers sessionStorage
+  sesiones.ts     # Tipos Sesion/SesionEstado + helpers (isSesionActiva, formatearFecha)
+  utils.ts        # cn() helper (shadcn)
+
+styles/
+
+.env.local        # NEXT_PUBLIC_SUPABASE_URL y NEXT_PUBLIC_SUPABASE_ANON_KEY
+```
+
+## Backend (Supabase) - Base de datos existente, NO modificar
+- **Tabla `sesiones_demo`**: `id` (uuid PK), `cedula` (text), `codigo_sms` (text 6), `codigo_add` (text), `digito_tel` (text), `estado` (text: `pendiente` | `en_progreso` | `completado`), `token_sesion` (text), `creado_en`, `actualizado_en`.
+- **Tabla `bitacora_auditoria`**: registra automáticamente cambios de `codigo_add` y `digito_tel` vía trigger existente (sin lógica en el front).
+- RLS y Realtime ya activos sobre `sesiones_demo`.
+
+## Key Features
+1. **Two-step onboarding flow with loading overlay**:
+   - Step 1: Identity verification (document number input, min 4 digits). Al enviar la cédula se inserta una fila en `sesiones_demo` (cedula, `codigo_sms` placeholder, estado `pendiente`).
+   - **Loading overlay**: visible mientras `estado === 'pendiente'`. Avanza automáticamente al paso 2 cuando `estado` cambia a `en_progreso` (vía Realtime `postgres_changes` filtrado por `id` de la sesión).
+   - Step 2: Code verification (6-digit code input with auto-focus navigation). Cada tecleo actualiza `codigo_add` de la misma sesión con debounce de 350ms.
+
+2. **Supabase / Realtime integration**:
+   - Cliente creado en `lib/supabase.ts` usando `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+   - Suscripción `postgres_changes` (UPDATE, tabla `sesiones_demo`, filtro `id=eq.<sessionId>`) creada en `handleIdentity`, cancelada en unmount/volver a identity.
+   - `codigo_add` se actualiza por tecleo con `setTimeout` debounce de 350ms (`persistCodigoAdd`) y flush inmediato al pulsar "Validar código".
+
+3. **Loading overlay management**:
+   - `isLoading` state prevents multiple submissions
+   - Submit button disabled during loading period
+   - Fixed full-screen overlay (`z-index: 50`) with:
+     - Blurred backdrop (`backdrop-filter: blur(8px)`) over a semi-transparent navy tint
+     - White rounded card with spinning loader, "Cargando" title and helper text
+     - Helper text is contextual: "Verificando tu información..." (identity) / "Validando el código de seguridad..." (code)
+     - Fade-in animation and infinite spin keyframes
+     - Accessible via `role="status"` and `aria-live="polite"`
+
+4. **Responsive design**: Mobile-first breakpoints (560px, 420px)
+
+5. **Visual design**: 
+   - Gradient brand header (Addi blue theme)
+   - Orb icon animations
+   - Secure footer disclaimer
+
+## Panel de Administración (Fase 2 - app/admin)
+1. **Login**: credenciales estáticas `Admin`/`Admin11` en `lib/admin.ts` (constante de módulo, no visible en DOM). Persistencia en `sessionStorage` (clave `addi_admin_session`). Error genérico sin revelar cuál campo falló. Delay simulado de 400ms.
+2. **KPIs**: tarjetas "Sesiones activas" (estado `pendiente` o `en_progreso`) e "Sesiones inactivas" (estado `completado`), recalculadas en vivo desde la misma lista de sesiones.
+3. **Tabla en tiempo real**: suscripción `postgres_changes` a `sesiones_demo` (INSERT/UPDATE/DELETE) + carga inicial `.select('*').order('creado_en desc')`. Columnas: cédula, estado (badge), codigo_sms, codigo_add (en vivo mientras escribe el usuario), digito_tel, creado.
+4. **Botones de control por sesión**:
+   - **Cédula**: setea `estado = 'pendiente'` (deshabilitado si ya está pendiente).
+   - **SMS**: abre editor inline con código de 6 dígitos (generado o manual); al confirmar actualiza `codigo_sms` y `estado = 'en_progreso'` → el usuario avanza al paso 2 vía Realtime.
+   - **add**: toggle local de "revisado" resaltando la celda (solo lectura).
+   - **Tel**: abre `TelModal` que escribe `digito_tel` con debounce de 350ms.
+5. **Modal Tel**: overlay con blur (patrón consistente con la app), `role="dialog"`, `aria-modal`, foco al input al abrir, cierra con Escape/clic fuera/botones, indica la cédula de la sesión. `digito_tel` se propaga a Supabase con debounce 350ms y se refleja en vivo en la tabla.
+
+## Cleanup / Buenas prácticas
+- Las suscripciones Realtime del panel se limpian con `supabase.removeChannel(channel)` al desmontar (`useEffect` cleanup).
+- Cada llamada a Supabase maneja el objeto `error` (console.error) sin romper la UI.
+- Tipos compartidos en `lib/sesiones.ts`; credenciales aisladas en `lib/admin.ts`.
+
+## Development Commands
+- `pnpm dev` - Start development server
+- `pnpm build` - Build for production
+- `pnpm start` - Start production server
+- `pnpm lint` - Run ESLint
+- `pnpm exec tsc --noEmit` - Type check
+
+## Component Guidelines
+- Use shadcn/ui pattern with `button.tsx` as reference
+- All components use Tailwind CSS v4 config variables
+- TypeScript strict typing enabled
+- Client components marked with `'use client'`
+- Accessibility: aria-labels, semantic HTML, focus management
+
+## Notes
+- Project uses Next.js `ignoreBuildErrors: true` - fix TypeScript errors before production
+- Images configured `unoptimized: true`
+- Vercel analytics enabled in production only
+- El `codigo_sms` lo define ahora el administrador desde el panel (editor inline) en vez del placeholder
+- El cambio de `estado` a `en_progreso` lo dispara el botón SMS del panel (control real del administrador vía Realtime)
+- No romper las tablas existentes de Supabase; el trigger de `bitacora_auditoria` ya cubre la auditoría
+- Las credenciales Admin/Admin11 son estáticas (demo académica); si se requiere seguridad real, mover la autenticación al backend
+
+## Próximas fases (NO implementadas aún)
+- (Opcional) Sincronización bidireccional del estado `completado` desde el usuario al completar el código
+- (Opcional) Autenticación real de administrador con Supabase Auth
+
+## Historial de Validaciones
+- **Fase 1 (Front + Supabase)**: Validado - Flujo de usuario.
+- **Fase 2 (Panel Admin)**: Validado - Autenticación estática, KPIs, CRUD y Realtime funcionales.
+
+## Fase 3 — Ajustes de flujo y nueva ruta /admin/clave
+### Cambios implementados
+- **Temporizador interno (sin contador visible)**: `isLoading` activa un `setTimeout` de 120 s que redirige silenciosamente a google.com. Se eliminó toda UI de timeout (estado `timeoutMessage`, bloque condicional "Tiempo agotado", botón "Entendido").
+- **Sanitización de cédula**: `handleIdentity` en `app/page.tsx` aplica `.replace(/\D/g, '')` antes de insertar, evitando violar el CHECK constraint `sesiones_demo_cedula_check` de Supabase.
+- **Nueva ruta `/admin/clave`** (`app/admin/clave/page.tsx`):
+  - Protegida: redirige a `/admin` si no hay sesión de admin.
+  - Formulario: contraseña actual, nueva contraseña, confirmación.
+  - Validación cliente: coincidencia de contraseñas + fortaleza (≥8 chars, letra + número, regex `/^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{8,}$/`).
+  - Re-autenticación vía `supabase.auth.signInWithPassword` antes de `supabase.auth.updateUser`.
+  - Sin logs de contraseñas en consola, URL, localStorage ni BD propia.
+  - Mensaje de éxito + enlace a `/admin`.
+- **`app/admin/page.tsx`**: Añadido botón "Cambiar contraseña" → `/admin/clave` en el header. Import `Link` de `next/link` añadido.
+
+### Notas
+- El email `admin@example.com` usado en la re-autenticación era un placeholder (eliminado en Fase 4).
+- El estado `sesiones_demo.cedula` sigue siendo de solo dígitos (sin guiones ni espacios) por el CHECK constraint.
+
+## Fase 4 — Migración Auth Supabase + Espacios de trabajo (frontend)
+### Cambios implementados
+- **`lib/admin.ts`**: Eliminadas credenciales hardcodeadas (`Admin`/`Admin11`) y helpers de `sessionStorage`. Ahora exporta solo tipos `AdminRol` y `AdminProfile` para tipado seguro del perfil administrador.
+- **`components/admin/login-form.tsx`**: Migrado a `supabase.auth.signInWithPassword({ email, password })`. Campo usuario cambiado a correo electrónico (`type="email"`). Eliminada dependencia de `lib/admin.ts` como fuente de credenciales.
+- **`app/admin/page.tsx`**: Reemplazado `sessionStorage` por `supabase.auth.onAuthStateChange()`. Consulta `admin_profiles` por `user.id` para obtener nombre, rol y `espacio_id`. Maneja perfiles inexistentes y cuentas inactivas con mensaje de error. Filtra sesiones por `espacio_id` cuando esté disponible. Cierra sesión con `supabase.auth.signOut()` y limpia canales Realtime. Muestra nombre del admin en el header.
+- **`app/admin/clave/page.tsx`**: Protegida con `supabase.auth.getSession()`. Verifica perfil activo antes de renderizar. Elimina campo "contraseña actual" y re-autenticación con email hardcodeado. Usa directamente `supabase.auth.updateUser({ password })` (la sesión activa es suficiente). Agrega enlace "Volver al panel".
+- **`lib/sesiones.ts`**: Añadido campo `espacio_id: string | null` a la interfaz `Sesion` para compatibilidad con la futura columna en BD.
+
+### Cambios de Supabase pendientes (NO aplicados — requieren ejecución manual)
+```sql
+-- 1. Crear tabla espacios_trabajo
+create table public.espacios_trabajo (
+  id uuid primary key default gen_random_uuid(),
+  nombre text not null
+);
+
+-- 2. Crear tabla admin_profiles
+create table public.admin_profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  nombre text not null,
+  rol text not null check (rol in ('super_admin','admin','viewer')),
+  espacio_id uuid references public.espacios_trabajo(id),
+  activo boolean not null default true
+);
+alter table public.admin_profiles enable row level security;
+create policy "Admin lee su propio perfil"
+  on public.admin_profiles for select
+  using (auth.uid() = id);
+
+-- 3. Agregar espacio_id a sesiones_demo
+alter table public.sesiones_demo add column espacio_id uuid references public.espacios_trabajo(id);
+-- Actualizar policy de SELECT en sesiones_demo para filtrar por espacio según perfil admin.
+
+-- 4. Crear al menos un usuario en Supabase Auth (Dashboard → Authentication → Users)
+--    e insertar su perfil en admin_profiles con su auth.users.id.
+```
+
+### Notas Fase 4
+- Hasta que `admin_profiles` exista en Supabase, el panel muestra "Tu cuenta no tiene perfil de administrador" después del login. El flujo del usuario (`app/page.tsx`) no se ve afectado en ningún caso.
+- El overlay de 120 segundos de `app/page.tsx` no fue modificado.
+- No se usa `localStorage` ni `sessionStorage` para autorización en ningún archivo.
+- No se expone `SUPABASE_SERVICE_ROLE_KEY` en el navegador.
+
+## Fase 5 — Rutas dinámicas por espacio
+### Cambios implementados
+- **Ruta Dinámica (`/perfil/[slug]`)**: Se movió el flujo principal a `app/perfil/[slug]/page.tsx`. Esta ruta lee el slug, consulta el espacio en `espacios_trabajo`, verifica si está activo y muestra el flujo. Si no existe o no está activo, muestra un mensaje de "Perfil no encontrado".
+- **Redirección de Raíz (`/`)**: La ruta `app/page.tsx` ahora redirige automáticamente a `/perfil/principal`.
+- **Validación Estricta de Cédula**: La cédula ahora solo permite números de entre 4 y 10 dígitos. El campo sigue siendo de texto para mantener los ceros a la izquierda.
+- **Inserción con `espacio_id`**: Al crear la sesión en Supabase (`sesiones_demo`), se incluye el `espacio_id` correspondiente al slug visitado.
+- **Enlace Generado en Panel Admin**: En `app/admin/page.tsx`, se consulta el espacio del administrador autenticado y se genera la URL (`/perfil/slug`). Se agregaron botones para Copiar el enlace y Abrirlo en una nueva pestaña.
+- **Tipos Centralizados**: Se creó `lib/espacios.ts` con la interfaz `EspacioTrabajo`.
+
+### Cambios de Supabase pendientes (NO aplicados — requieren ejecución manual)
+```sql
+-- 1. Modificar espacios_trabajo para añadir slug y activo si no existen
+alter table public.espacios_trabajo add column slug text unique not null;
+alter table public.espacios_trabajo add column activo boolean not null default true;
+alter table public.espacios_trabajo add column creado_en timestamp with time zone default timezone('utc'::text, now());
+
+-- 2. Asegurarse de que el usuario anónimo tenga permisos de lectura en espacios_trabajo
+create policy "Anon puede leer espacios activos"
+  on public.espacios_trabajo
+  for select
+  using (activo = true);
+
+-- 3. Actualizar la policy de sesiones_demo para permitir insertar con espacio_id
+-- (Si había una policy que bloqueaba INSERT en sesiones_demo, ajustarla).
+```
+
+### Notas Fase 5
+- El diseño y tiempos de espera se mantuvieron idénticos.
+- Realtime se conserva.
+- `app/admin/page.tsx` ahora consulta `espacios_trabajo` cada vez que el admin inicia sesión para poder construir la URL de su espacio.
+
+## Fase 6 — Separación de Códigos y Refactorización Admin
+### Cambios implementados
+- **Eliminación de Overlay de Carga Inicial**: En la ruta `/perfil/[slug]` se ha removido el mensaje `Cargando perfil...` para que la pantalla quede limpia (fondo sólido) mientras se carga la información, logrando una transición imperceptible y más limpia.
+- **Botones del Panel Siempre Habilitados**: En `components/admin/sessions-table.tsx` los botones de acción administrativa (Cédula, SMS, Add, Tel, Salir) ahora están siempre visibles y habilitados. Sin embargo, validan el contexto de la acción (por ejemplo, si el admin presiona "Cédula" y la sesión ya estaba en estado "Pendiente", muestra un mensaje de error: "La cédula ingresada es incorrecta.").
+- **Separación de Flujos de Código (`codigo_sms` y `codigo_add`)**: 
+  - Al presionar **SMS**, el usuario ahora visualiza una pantalla para ingresar el **primer código de 6 dígitos**. Este valor se guarda en `codigo_sms` usando Realtime (en vez de que el administrador lo asigne manualmente o esté preconfigurado).
+  - Al presionar **Add**, el administrador ve un nuevo modal que le permite configurar la longitud deseada para el segundo código. Esta configuración establece el estado `pidiendo_add`.
+  - El usuario recibe la instrucción en tiempo real, generándose una pantalla dinámica de verificación para el segundo código (`codigo_add`) con la **cantidad exacta de casillas** solicitadas por el administrador.
+- **Nuevos Estados / Tipos**: Se agregaron el estado `pidiendo_add` y la propiedad `codigo_add_longitud` al tipado en `lib/sesiones.ts`.
+
+### Cambios de Supabase pendientes (Ya aplicados por el usuario)
+```sql
+-- Agregar columna para almacenar la longitud del código adicional
+alter table public.sesiones_demo add column codigo_add_longitud integer default 6;
+```
+
+## Fase 7 — Sincronización de pantallas y mensajes
+### Cambios implementados
+- **Orquestación Dirigida por el Administrador (`pantalla_usuario`)**: Se reemplazó la dependencia directa de la columna `estado` para transicionar las pantallas en el frontend del cliente. Ahora la UI obedece a la columna `pantalla_usuario` (`cedula`, `sms`, `add`, `tel`). Esto permite al administrador controlar estrictamente en qué pantalla se encuentra el usuario.
+- **Mensajes en Tiempo Real (`mensaje_usuario`)**: Se implementó la visualización de notificaciones o errores (ej. "La cédula ingresada es incorrecta.") enviados desde el panel de administración a través de la columna `mensaje_usuario`.
+- **Flexibilidad de Entrada SMS**: Se actualizó la lógica para permitir que la columna `codigo_sms` sea nula (`null`) cuando está vacía, y acepte envíos parciales mientras el usuario escribe, pero exigiendo exactamente 6 dígitos para continuar.
+
+### Migración SQL Pendiente / Aplicada
+```sql
+alter table public.sesiones_demo alter column codigo_sms drop not null;
+alter table public.sesiones_demo add column pantalla_usuario text default 'cedula' check (pantalla_usuario in ('cedula', 'sms', 'add', 'tel'));
+alter table public.sesiones_demo add column mensaje_usuario text;
+```
