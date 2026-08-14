@@ -11,7 +11,8 @@ const DEBOUNCE_MS = 350
 
 export default function PerfilPage() {
   const params = useParams()
-  const slug = params?.slug as string
+  const rawSlug = params?.slug
+  const slug = Array.isArray(rawSlug) ? rawSlug[0] : rawSlug
 
   const [espacio, setEspacio] = useState<EspacioTrabajo | null>(null)
   const [espacioError, setEspacioError] = useState<string | null>(null)
@@ -41,18 +42,27 @@ export default function PerfilPage() {
 
   useEffect(() => {
     async function loadEspacio() {
-      if (!slug) return
+      if (!slug) {
+        setEspacioError('Perfil no encontrado.')
+        setCargandoEspacio(false)
+        return
+      }
+
+      const slugNormalizado = slug.trim()
+
       setCargandoEspacio(true)
       const { data, error } = await supabase
         .from('espacios_trabajo')
         .select('*')
-        .eq('slug', slug)
-        .single()
+        .eq('slug', slugNormalizado)
+        .eq('activo', true)
+        .maybeSingle()
 
-      if (error || !data) {
+      if (error) {
+        console.error('Error de Supabase al buscar el perfil:', error)
         setEspacioError('Perfil no encontrado.')
-      } else if (!data.activo) {
-        setEspacioError('Este perfil no está activo.')
+      } else if (!data) {
+        setEspacioError('Perfil no encontrado.')
       } else {
         setEspacio(data as EspacioTrabajo)
       }

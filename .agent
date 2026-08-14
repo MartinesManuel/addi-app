@@ -362,3 +362,64 @@ El campo `actualizado_en` es actualizado automáticamente por Supabase en cada U
 | Documentar integración con Supabase Realtime | ✅ Completada | `.agent` | — | Cómo funciona `actualizado_en` | Ver Fase 8 |
 | Registrar cambios futuros en `.agent` | 🔄 En progreso | `.agent` | — | Historial completo | Añadir sección por cada fase |
 
+---
+
+## Fase 9 — Fix ruta pública `/perfil/[slug]` ("Perfil no encontrado")
+
+**Fecha:** 2026-08-13
+
+### Causa exacta
+La consulta del frontend era correcta en forma, pero **RLS (Row Level Security) bloqueaba la lectura anónima** de `public.espacios_trabajo`. Diagnóstico reproducido con el mismo cliente anónimo que usa el navegador (`@supabase/supabase-js` con `NEXT_PUBLIC_SUPABASE_ANON_KEY`):
+
+```
+slug: "principal"
+error: null
+data: null
+todas las filas (anon): []   ← la tabla existe pero anon no ve NINGUNA fila
+```
+
+Al no existir ninguna política de `SELECT` para el rol `anon`, la API devuelve 0 filas sin error. El método `.single()` del cliente convierte esa respuesta vacía en el error `PGRST116` ("JSON object requested, multiple (or no) rows returned"), que el front interpretaba como **"Perfil no encontrado"**. La "consulta directa" que devolvía el registro se hizo con privilegios de editor (service role), que eluden RLS.
+
+### Archivos corregidos
+- `app/perfil/[slug]/page.tsx`
+
+### Consulta usada
+```ts
+const { data, error } = await supabase
+  .from('espacios_trabajo')
+  .select('*')
+  .eq('slug', slugNormalizado)
+  .eq('activo', true)
+  .maybeSingle()
+```
+
+### Solución aplicada
+1. **Frontend (`app/perfil/[slug]/page.tsx`)**:
+   - Normalización del `slug` de `useParams()` (si llega como array, se toma el primer elemento) y `trim()` para la comparación.
+   - Reemplazo de `.single()` por `.maybeSingle()` (no lanza error ante 0 filas; solo devuelve `null`).
+   - Filtro `.eq('activo', true)` añadido a la consulta, como indica el contrato del perfil público.
+   - Distinción explícita entre *error de Supabase* y *resultado vacío* (ambos muestran "Perfil no encontrado", pero se identifican por separado en logs).
+   - Manejo del caso `slug` ausente para no quedarse cargando infinitamente.
+   - Se eliminaron los `console.log` temporales de depuración; se conserva `console.error` solo para errores reales de Supabase.
+   - La página es Client Component (`'use client'`), consulta en runtime → no aplica `force-dynamic` ni `generateStaticParams` (build no congela datos).
+
+2. **Supabase (requiere ejecución manual — pendiente de aplicar)**:
+```sql
+create policy "Anon puede leer espacios activos"
+  on public.espacios_trabajo
+  for select
+  using (activo = true);
+```
+   Sin esta política, el rol `anon` seguirá viendo 0 filas y la ruta mostrará "Perfil no encontrado". No se modifica la tabla ni se agrega migración (cambio de política de seguridad únicamente).
+
+### Pruebas realizadas
+- Diagnóstico Node contra Supabase con cliente anónimo: confirma tabla existente, 0 filas visibles, error `null` → RLS como causa raíz.
+- `pnpm exec tsc --noEmit`: sin errores.
+- `pnpm build`: exitoso; la ruta aparece como `ƒ /perfil/[slug]` (Dynamic, server-rendered on demand).
+- Servidor de producción (`next start -p 3100`): `GET /perfil/principal` responde `200` y renderiza el shell de la página.
+- `pnpm lint`: NO ejecutable — `eslint` no está instalado en el proyecto (ausencia preexistente, no hay config ni devDependency).
+
+### Resultado del build y deployment
+- Build local: ✅ exitoso (Next.js 16.3.0, Turbopack).
+- Deployment en Vercel: pendiente de crear tras este cambio; verificar `/perfil/principal` después de aplicar la política RLS en Supabase.
+
