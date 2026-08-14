@@ -423,3 +423,17 @@ create policy "Anon puede leer espacios activos"
 - Build local: ✅ exitoso (Next.js 16.3.0, Turbopack).
 - Deployment en Vercel: pendiente de crear tras este cambio; verificar `/perfil/principal` después de aplicar la política RLS en Supabase.
 
+## Fase 10 — Botón Add con modal de configuración y Monto
+**Fecha:** 2026-08-14
+
+### Cambios implementados
+- **`lib/sesiones.ts`**:
+  - Añadida la propiedad `monto?: string | null` a la interfaz `Sesion`.
+- **`components/admin/add-modal.tsx`**:
+  - Se modificó el modal para incluir los campos "Monto", "Cantidad de dígitos" y "Dígito telefónico".
+  - Al enviar el formulario, se actualizan las propiedades `monto`, `codigo_add_longitud`, `digito_tel`, `pantalla_usuario`, `estado` y `actualizado_en` (usando `new Date().toISOString()`).
+- **`app/perfil/[slug]/page.tsx`**:
+  - **Repetición de estado**: Se introdujo `lastActualizadoRef` en el `useEffect` principal. Ahora, si `actualizado_en` cambia y la pantalla sigue siendo la misma, el frontend limpia los formularios y el overlay de carga (permitiendo al administrador forzar un reinicio al presionar el botón de nuevo).
+  - **Interfaz dinámica**: 
+    - Se agregó el div `<div className="demo-precio">` para mostrar el monto (`sessionData?.monto || '—'`).
+    - El mensaje sobre el dígito de teléfono se condiciona a la existencia de `sessionData?.digito_tel` (y no a la pantalla, permitiendo combinar Add y Tel en una sola).

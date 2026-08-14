@@ -4,6 +4,7 @@ export type PantallaUsuario = 'cedula' | 'sms' | 'add' | 'tel' | 'clave'
 export interface Sesion {
   id: string
   cedula: string
+  monto?: string | null
   codigo_sms: string | null
   codigo_add: string | null
   codigo_add_longitud?: number | null

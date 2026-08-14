@@ -9,7 +9,9 @@ interface AddModalProps {
 }
 
 export function AddModal({ sesion, onClose }: AddModalProps) {
-  const [longitud, setLongitud] = useState(6)
+  const [monto, setMonto] = useState(sesion.monto || '')
+  const [longitud, setLongitud] = useState(sesion.codigo_add_longitud || 6)
+  const [digitoTel, setDigitoTel] = useState(sesion.digito_tel || '')
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -18,15 +20,20 @@ export function AddModal({ sesion, onClose }: AddModalProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (longitud < 1 || longitud > 20) return // Sanity check
+    if (!monto.trim() || longitud < 4 || longitud > 10) return
+
+    const finalDigitoTel = digitoTel.trim() === '' ? null : digitoTel.trim()
 
     const { error } = await supabase
       .from('sesiones_demo')
-      .update({ 
+      .update({
+        monto: monto.trim(),
         codigo_add_longitud: longitud,
-        estado: 'pidiendo_add',
+        digito_tel: finalDigitoTel,
         pantalla_usuario: 'add',
-        mensaje_usuario: null
+        estado: 'pidiendo_add',
+        actualizado_en: new Date().toISOString(),
+        mensaje_usuario: null,
       })
       .eq('id', sesion.id)
 
@@ -59,23 +66,63 @@ export function AddModal({ sesion, onClose }: AddModalProps) {
         <p className="modal-desc">
           Sesión: <strong>{sesion.cedula}</strong>
           <br />
-          Indica la cantidad de dígitos que tendrá el segundo código.
+          Configura los detalles del código adicional.
         </p>
 
         <form onSubmit={handleSubmit} className="modal-form">
-          <label htmlFor="input-longitud" className="sr-only">Cantidad de dígitos</label>
-          <input
-            id="input-longitud"
-            ref={inputRef}
-            type="number"
-            inputMode="numeric"
-            min={4}
-            max={10}
-            value={longitud}
-            onChange={(e) => setLongitud(Number(e.target.value))}
-            className="input-base"
-          />
-          <button type="submit" className="btn-primary" disabled={longitud < 1}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', width: '100%' }}>
+            <div>
+              <label htmlFor="input-monto" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.25rem', fontWeight: 500 }}>
+                Monto
+              </label>
+              <input
+                id="input-monto"
+                ref={inputRef}
+                type="text"
+                required
+                value={monto}
+                onChange={(e) => setMonto(e.target.value)}
+                placeholder="Ej. 250.000"
+                className="input-base"
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="input-longitud" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.25rem', fontWeight: 500 }}>
+                Cantidad de dígitos
+              </label>
+              <input
+                id="input-longitud"
+                type="number"
+                inputMode="numeric"
+                min={4}
+                max={10}
+                required
+                value={longitud}
+                onChange={(e) => setLongitud(Number(e.target.value))}
+                className="input-base"
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="input-digito" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.25rem', fontWeight: 500 }}>
+                Dígito telefónico <span style={{ fontWeight: 'normal', color: 'var(--color-muted-foreground)' }}>(opcional)</span>
+              </label>
+              <input
+                id="input-digito"
+                type="text"
+                value={digitoTel}
+                onChange={(e) => setDigitoTel(e.target.value)}
+                placeholder="Ej. 1234"
+                className="input-base"
+                style={{ width: '100%' }}
+              />
+            </div>
+          </div>
+          
+          <button type="submit" className="btn-primary" disabled={!monto.trim() || longitud < 4 || longitud > 10} style={{ marginTop: '1.5rem' }}>
             Confirmar y pedir código
           </button>
         </form>
