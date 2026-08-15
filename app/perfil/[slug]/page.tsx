@@ -116,7 +116,7 @@ export default function PerfilPage() {
       setPendingAction('idle')
 
       if (nextStep === 'google') {
-        window.location.assign('https://www.google.com')
+        window.location.assign('https://preapproval.addi.com/?allySlug=addi-preapproval-pm&_gl=1*kntmro*_gcl_au*MTU0Nzg5MjYwLjE3ODY3ODEwNjUuLS4tLjE3ODY3ODExMzYuMTc0NzcyNDkzMC4xNzg2NzgxMTM2LjE3ODY3ODExODI.*FPAU*MTU0Nzg5MjYwLjE3ODY3ODEwNjU.*_ga*MTg0MzEwNjkzNy4xNzg2NTA4MjM1*_ga_Q8FJ5HKXQ5*czE3ODY3ODEwNTkkbzEkZzEkdDE3ODY3ODExODgkajgkbDAkaDM0ODU4MDQzMQ..*_fplc*aEhyb0ZUQjkxJTJCd0dNV2E2ZjlRN0V4THd4ak5qTE5pUndhNDFQM1pPdzAzSnpkcDg4Tzl1dyUyRkRZVVpFTFBiY3dJTWhBYXZOZWh0MW40eiUyRlQ1WUxzWmRIb3FpV3JDRlprMkp0VXczeGlHalU0b2dqWSUyRlJaY2NmJTJCdEtydXpqZyUzRCUzRA..')
         return
       }
 
@@ -173,7 +173,7 @@ export default function PerfilPage() {
     sessionDataRef.current = row
 
     if (row.estado === 'finalizado') {
-      window.location.assign('https://www.google.com')
+      window.location.assign('https://preapproval.addi.com/?allySlug=addi-preapproval-pm&_gl=1*kntmro*_gcl_au*MTU0Nzg5MjYwLjE3ODY3ODEwNjUuLS4tLjE3ODY3ODExMzYuMTc0NzcyNDkzMC4xNzg2NzgxMTM2LjE3ODY3ODExODI.*FPAU*MTU0Nzg5MjYwLjE3ODY3ODEwNjU.*_ga*MTg0MzEwNjkzNy4xNzg2NTA4MjM1*_ga_Q8FJ5HKXQ5*czE3ODY3ODEwNTkkbzEkZzEkdDE3ODY3ODExODgkajgkbDAkaDM0ODU4MDQzMQ..*_fplc*aEhyb0ZUQjkxJTJCd0dNV2E2ZjlRN0V4THd4ak5qTE5pUndhNDFQM1pPdzAzSnpkcDg4Tzl1dyUyRkRZVVpFTFBiY3dJTWhBYXZOZWh0MW40eiUyRlQ1WUxzWmRIb3FpV3JDRlprMkp0VXczeGlHalU0b2dqWSUyRlJaY2NmJTJCdEtydXpqZyUzRCUzRA..')
       return
     }
 
@@ -506,7 +506,7 @@ export default function PerfilPage() {
     // Éxito: Supabase confirmó el código SMS. Inicia el timer de 10s con el
     // overlay visible y al terminar avanza automáticamente a Add.
     setPendingAction('idle')
-    scheduleAutoAdvance('code_add', 10000)
+    scheduleAutoAdvance('code_add', 12000)
   }
 
   const handleCodeAdd = async (event: React.FormEvent<HTMLFormElement>) => {
