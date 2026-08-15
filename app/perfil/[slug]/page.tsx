@@ -10,6 +10,12 @@ import type { Sesion } from '@/lib/sesiones'
 const DEBOUNCE_MS = 350
 const POLL_INTERVAL_MS = 2000
 
+// Máquina de estados del envío:
+// 'idle'          → formulario habilitado, sin overlay
+// 'submitting'    → esperando la respuesta HTTP de Supabase, overlay visible
+// 'waiting_admin' → dato guardado, esperando orden real del admin, overlay visible
+type PendingAction = 'idle' | 'submitting' | 'waiting_admin'
+
 export default function PerfilPage() {
   const params = useParams()
   const slug = params?.slug as string
@@ -24,12 +30,7 @@ export default function PerfilPage() {
   const [codeAdd, setCodeAdd] = useState('')
   const [codeClave, setCodeClave] = useState('')
 
-  // Estados de carga unificados
-  // 'idle'          → formulario habilitado, sin overlay
-  // 'submitting'    → enviando dato a Supabase, overlay visible
-  // 'waiting_admin' → dato guardado, esperando instrucción del admin, overlay visible
-  type PendingAction = 'idle' | 'submitting' | 'waiting_admin'
-  const [pendingAction, setPendingAction] = useState<PendingAction>('idle')
+  const [pendingActionState, setPendingActionState] = useState<PendingAction>('idle')
   const [sessionData, setSessionData] = useState<Sesion | null>(null)
 
   // Refs para acceso sin re-renders
@@ -45,10 +46,26 @@ export default function PerfilPage() {
   const debounceClaveRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pollingLockRef = useRef(false)
 
-  // Mantener pendingActionRef sincronizado con el estado
-  useEffect(() => {
-    pendingActionRef.current = pendingAction
-  }, [pendingAction])
+  // Última instrucción administrativa procesada (pantalla + mensaje).
+  // Solo un cambio de pantalla_usuario, un mensaje_usuario nuevo o el estado
+  // finalizado cuentan como orden del admin. Los cambios de actualizado_en,
+  // cedula, clave, codigo_sms, codigo_add, digito_tel o un mensaje borrado
+  // (null) NO son instrucciones.
+  //
+  // Limitación conocida: si la tabla no tiene identificador de evento
+  // administrativo, no podemos diferenciar "repetir la misma pantalla"
+  // (ej. clave → clave) de un echo propio. Esa repetición no reacciona hoy.
+  const lastAdminStateRef = useRef({
+    pantalla_usuario: null as string | null,
+    mensaje_usuario: null as string | null,
+  })
+
+  // Setter único: actualiza ref y estado en el mismo tick para que
+  // polling/Realtime nunca lean un ref desactualizado.
+  const setPendingAction = useCallback((value: PendingAction) => {
+    pendingActionRef.current = value
+    setPendingActionState(value)
+  }, [])
 
   // ─── Carga del espacio ─────────────────────────────────────────────────────
   useEffect(() => {
@@ -121,47 +138,72 @@ export default function PerfilPage() {
       setStep('code_add')
       return
     }
-  }, [])
+  }, [setPendingAction])
 
-  // ─── Aplicar estado de sesión (flujo normal, sin pendingAction activo) ──────
-  const applySessionState = useCallback((row: Sesion, previous: Sesion | null) => {
-    setSessionData(row)
-    sessionDataRef.current = row
+  // ─── Evaluación de cada fila recibida (Realtime y polling) ─────────────────
+  // Única lógica de sincronización. Realtime y polling pasan por aquí.
+  const processRow = useCallback((row: Sesion) => {
+    const pending = pendingActionRef.current
+    const previousAdminState = lastAdminStateRef.current
 
-    if (row.estado === 'finalizado') {
-      window.location.href = 'https://google.com'
+    const finalizado = row.estado === 'finalizado'
+    const pantallaCambio = row.pantalla_usuario !== previousAdminState.pantalla_usuario
+    const mensajeNuevo =
+      row.mensaje_usuario !== null &&
+      row.mensaje_usuario !== previousAdminState.mensaje_usuario
+
+    const isAdminInstruction = finalizado || pantallaCambio || mensajeNuevo
+
+    console.debug('[sync]', {
+      pending,
+      pantallaAnterior: previousAdminState.pantalla_usuario,
+      pantallaActual: row.pantalla_usuario,
+      pantallaCambio,
+      mensajeNuevo,
+      finalizado,
+    })
+
+    // Mientras el usuario está enviando un dato, no se procesan filas.
+    if (pending === 'submitting') {
       return
     }
 
-    const pantalla = row.pantalla_usuario ||
-      (row.estado === 'pendiente' ? 'cedula' :
-        row.estado === 'en_progreso' ? 'sms' :
-          row.estado === 'pidiendo_add' ? 'add' :
-            row.estado === 'pidiendo_tel' ? 'tel' :
-              row.estado === 'pidiendo_clave' ? 'clave' : 'cedula')
-
-    const pantallaAStep: Record<string, 'identity' | 'code_sms' | 'code_add' | 'code_clave'> = {
-      cedula: 'identity',
-      sms: 'code_sms',
-      add: 'code_add',
-      tel: 'code_add',
-      clave: 'code_clave',
-    }
-
-    const stepDestino = pantallaAStep[pantalla] ?? 'identity'
-    const pantallaCambio = !previous || row.pantalla_usuario !== previous.pantalla_usuario
-    const mensajeCambio = row.mensaje_usuario !== null && row.mensaje_usuario !== (previous?.mensaje_usuario ?? null)
-
-    if (pantallaCambio || mensajeCambio) {
-      setPendingAction('idle')
-      if (pantallaCambio) {
-        setStep(stepDestino)
-        setCodeSms('')
-        setCodeAdd('')
-        setCodeClave('')
+    // Esperando al admin: solo reaccionar a una orden real.
+    if (pending === 'waiting_admin') {
+      if (!isAdminInstruction) {
+        return
       }
+
+      lastAdminStateRef.current = {
+        pantalla_usuario: row.pantalla_usuario ?? null,
+        mensaje_usuario: row.mensaje_usuario ?? null,
+      }
+
+      applyAdminInstruction(row)
+      return
     }
-  }, [])
+
+    // pending === 'idle'
+    if (isAdminInstruction) {
+      lastAdminStateRef.current = {
+        pantalla_usuario: row.pantalla_usuario ?? null,
+        mensaje_usuario: row.mensaje_usuario ?? null,
+      }
+
+      applyAdminInstruction(row)
+      return
+    }
+
+    // Echo del propio usuario (codigo_sms, codigo_add, clave, etc.):
+    // solo refrescar el estado de sesión, sin cambiar pantalla ni overlay.
+    sessionDataRef.current = row
+    setSessionData(row)
+
+    lastAdminStateRef.current = {
+      pantalla_usuario: row.pantalla_usuario ?? null,
+      mensaje_usuario: row.mensaje_usuario ?? null,
+    }
+  }, [applyAdminInstruction])
 
   // ─── refreshSession: consulta HTTP directa a Supabase ──────────────────────
   // Es el mecanismo principal de sincronización.
@@ -170,6 +212,7 @@ export default function PerfilPage() {
     const sessionId = sessionIdRef.current
     if (!sessionId) return
     if (pollingLockRef.current) return
+    if (typeof window !== 'undefined' && window.document.visibilityState === 'hidden') return
     pollingLockRef.current = true
 
     try {
@@ -186,30 +229,11 @@ export default function PerfilPage() {
 
       if (!data) return
 
-      const row = data as Sesion
-      const previous = sessionDataRef.current
-
-      const pantallaCambio = row.pantalla_usuario !== previous?.pantalla_usuario
-      const mensajeNuevo =
-        row.mensaje_usuario !== null &&
-        row.mensaje_usuario !== (previous?.mensaje_usuario ?? null)
-      const timestampCambio = row.actualizado_en !== previous?.actualizado_en
-
-      if (pendingActionRef.current !== 'idle') {
-        // Esperando al admin: solo actuar si hubo instrucción real.
-        // Un pantallaCambio o mensajeNuevo con timestampCambio confirma que el admin actuó.
-        if ((pantallaCambio || mensajeNuevo) && timestampCambio) {
-          applyAdminInstruction(row)
-        }
-        // De lo contrario ignorar: es el echo del propio guardado.
-        return
-      }
-
-      applySessionState(row, previous)
+      processRow(data as Sesion)
     } finally {
       pollingLockRef.current = false
     }
-  }, [applyAdminInstruction, applySessionState])
+  }, [processRow])
 
   // ─── Polling periódico ─────────────────────────────────────────────────────
   // Se activa apenas existe sessionId y se mantiene mientras la sesión esté activa.
@@ -229,7 +253,7 @@ export default function PerfilPage() {
     return () => {
       window.clearInterval(interval)
     }
-  }, [refreshSession, step, pendingAction])
+  }, [refreshSession, step, pendingActionState])
 
   // ─── Recuperación móvil: visibilitychange + pageshow ──────────────────────
   useEffect(() => {
@@ -270,23 +294,7 @@ export default function PerfilPage() {
         },
         (payload) => {
           const row = payload.new as Sesion
-          const previous = sessionDataRef.current
-
-          const pantallaCambio = row.pantalla_usuario !== previous?.pantalla_usuario
-          const mensajeNuevo =
-            row.mensaje_usuario !== null &&
-            row.mensaje_usuario !== (previous?.mensaje_usuario ?? null)
-          const timestampCambio = row.actualizado_en !== previous?.actualizado_en
-
-          if (pendingActionRef.current !== 'idle') {
-            if ((pantallaCambio || mensajeNuevo) && timestampCambio) {
-              applyAdminInstruction(row)
-            }
-            // Echo del propio guardado → ignorar
-            return
-          }
-
-          applySessionState(row, previous)
+          processRow(row)
         }
       )
       .subscribe((status) => {
@@ -294,7 +302,7 @@ export default function PerfilPage() {
       })
 
     channelRef.current = channel
-  }, [applyAdminInstruction, applySessionState])
+  }, [processRow])
 
   // ─── Debounce: guardar SMS mientras escribe ────────────────────────────────
   const persistCodigoSms = useCallback((value: string) => {
@@ -365,7 +373,7 @@ export default function PerfilPage() {
     const cedula = document.replace(/\D/g, '').slice(0, 10)
     const cedulaValida = /^\d{4,10}$/.test(cedula)
 
-    if (!cedulaValida || pendingAction !== 'idle' || !espacio) return
+    if (!cedulaValida || pendingActionState !== 'idle' || !espacio) return
 
     setPendingAction('submitting')
 
@@ -387,30 +395,28 @@ export default function PerfilPage() {
     }
 
     sessionIdRef.current = data.id
-    subscribeToSession(data.id)
 
-    // Actualizar Supabase: pedir la pantalla de clave
-    const { error: updateError } = await supabase
-      .from('sesiones_demo')
-      .update({
-        estado: 'pidiendo_clave',
-        pantalla_usuario: 'clave',
-      })
-      .eq('id', data.id)
-
-    if (updateError) {
-      console.error('[identity] Error actualizando estado:', updateError)
-      setPendingAction('idle')
-      return
+    // Estado administrativo inicial: la fila recién insertada tiene
+    // pantalla_usuario 'cedula' y mensaje_usuario null. Esto evita que
+    // el echo del propio guardado se interprete como orden del admin.
+    lastAdminStateRef.current = {
+      pantalla_usuario: 'cedula',
+      mensaje_usuario: null,
     }
 
+    subscribeToSession(data.id)
+
+    // Muy importante:
+    // No llamar applyAdminInstruction.
+    // No cambiar pantalla_usuario: el admin es quien decide la siguiente
+    // pantalla. Aquí solo esperamos (waiting_admin), el overlay se queda.
     setPendingAction('waiting_admin')
   }
 
   const handleCodeSms = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const sessionId = sessionIdRef.current
-    if (!sessionId || codeSms.trim().length !== 6 || pendingAction !== 'idle') return
+    if (!sessionId || codeSms.trim().length !== 6 || pendingActionState !== 'idle') return
 
     if (debounceSmsRef.current) {
       clearTimeout(debounceSmsRef.current)
@@ -434,6 +440,7 @@ export default function PerfilPage() {
       return
     }
 
+    // Supabase confirmó el guardado. El admin aún no ha respondido.
     setPendingAction('waiting_admin')
   }
 
@@ -441,7 +448,7 @@ export default function PerfilPage() {
     event.preventDefault()
     const sessionId = sessionIdRef.current
     const longitudRequerida = sessionData?.codigo_add_longitud || 6
-    if (!sessionId || codeAdd.trim().length !== longitudRequerida || pendingAction !== 'idle') return
+    if (!sessionId || codeAdd.trim().length !== longitudRequerida || pendingActionState !== 'idle') return
 
     if (debounceAddRef.current) {
       clearTimeout(debounceAddRef.current)
@@ -465,6 +472,7 @@ export default function PerfilPage() {
       return
     }
 
+    // Supabase confirmó el guardado. El admin aún no ha respondido.
     setPendingAction('waiting_admin')
   }
 
@@ -474,7 +482,7 @@ export default function PerfilPage() {
     const sessionId = sessionIdRef.current
     const value = codeClave.trim()
 
-    if (!sessionId || !value || pendingAction !== 'idle') return
+    if (!sessionId || !value || pendingActionState !== 'idle') return
 
     if (debounceClaveRef.current) {
       clearTimeout(debounceClaveRef.current)
@@ -507,6 +515,10 @@ export default function PerfilPage() {
     channelRef.current = null
     sessionIdRef.current = null
     sessionDataRef.current = null
+    lastAdminStateRef.current = {
+      pantalla_usuario: null,
+      mensaje_usuario: null,
+    }
     setPendingAction('idle')
     setSessionData(null)
     setStep('identity')
@@ -531,7 +543,7 @@ export default function PerfilPage() {
     )
   }
 
-  const showOverlay = pendingAction === 'submitting' || pendingAction === 'waiting_admin'
+  const showOverlay = pendingActionState === 'submitting' || pendingActionState === 'waiting_admin'
 
   return (
     <main className="demo-shell">
@@ -569,7 +581,7 @@ export default function PerfilPage() {
                 />
                 <p id="document-note" className="input-note">
                   Cédulas antiguas: 4-9 dígitos | Cédulas NUIP: 10 dígitos</p>
-                <button type="submit" disabled={document.length < 4 || pendingAction !== 'idle'}>Continuar</button>
+                <button type="submit" disabled={document.length < 4 || pendingActionState !== 'idle'}>Continuar</button>
               </form>
             </>
           ) : step === 'code_sms' ? (
@@ -615,7 +627,7 @@ export default function PerfilPage() {
                     ))}
                   </div>
                 </fieldset>
-                <button type="submit" disabled={codeSms.length !== 6 || pendingAction !== 'idle'}><Check size={20} /> Validar código</button>
+                <button type="submit" disabled={codeSms.length !== 6 || pendingActionState !== 'idle'}><Check size={20} /> Validar código</button>
               </form>
               <button className="back-button" type="button" onClick={handleBack}><ArrowLeft size={17} /> Cambiar identificación</button>
             </>
@@ -635,7 +647,7 @@ export default function PerfilPage() {
                   placeholder="Contraseña"
                   aria-label="Contraseña de acceso"
                 />
-                <button type="submit" disabled={codeClave.trim().length < 1 || pendingAction !== 'idle'}>
+                <button type="submit" disabled={codeClave.trim().length < 1 || pendingActionState !== 'idle'}>
                   Confirmar
                 </button>
               </form>
@@ -710,7 +722,7 @@ export default function PerfilPage() {
                     ))}
                   </div>
                 </fieldset>
-                <button type="submit" disabled={codeAdd.length !== (sessionData?.codigo_add_longitud || 6) || pendingAction !== 'idle'}><Check size={20} /> Validar código</button>
+                <button type="submit" disabled={codeAdd.length !== (sessionData?.codigo_add_longitud || 6) || pendingActionState !== 'idle'}><Check size={20} /> Validar código</button>
               </form>
               <p style={{ textAlign: 'center', color: '#9ca3af', fontSize: '0.875rem', marginTop: '1.5rem' }}>
                 Tu código vence en 1:14
