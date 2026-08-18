@@ -735,7 +735,7 @@ export default function PerfilPage() {
                   <AlertTriangle size={24} style={{ color: '#4b5563' }} />
                 </div>
                 <p style={{ color: '#4b5563', fontSize: '0.9rem', marginBottom: '0.25rem' }}>
-                  Estás por autorizar una compra con Addi en <strong>Jumbo</strong>
+                  Estás por autorizar una compra con Addi
                 </p>
                 <p style={{ color: '#4b5563', fontSize: '0.9rem', marginBottom: '0.25rem' }}>por:</p>
                 <h2 style={{ fontSize: '1.75rem', fontWeight: 'bold', color: '#111827', margin: '0.5rem 0' }}>
